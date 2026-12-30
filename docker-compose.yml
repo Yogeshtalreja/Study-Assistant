@@ -1,0 +1,6 @@
+services:
+  mongodb:
+    image: mongodb/mongodb-atlas-local
+    container_name: study-mongo
+    ports:
+      - "127.0.0.1:27018:27017"
