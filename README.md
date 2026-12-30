@@ -24,7 +24,7 @@ Needs Docker, Java 21+, Node, Ollama and Tesseract.
 ```bash
 docker compose up -d
 ollama pull nomic-embed-text
-ollama pull llama3.1:8b
+ollama pull llama3.2
 ```
 
 Create the vector index (once):
