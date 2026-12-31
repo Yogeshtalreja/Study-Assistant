@@ -54,3 +54,12 @@ form button { padding: 10px 20px; border: 0; border-radius: 12px; background: #7
   .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   aside { max-height: 38vh; border-right: 0; border-bottom: 1px solid #222739; }
 }
+
+.auth { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+.card { flex-direction: column; width: min(360px, 100%); margin: 0; padding: 30px; text-align: center; }
+.card h1 { margin: 0; }
+.card p { color: #8a90a8; }
+.card input { width: 100%; padding: 11px 14px; background: #0f121c; border: 1px solid #2a3047; border-radius: 12px; }
+.card .error { color: #ff8b96; font-size: 13px; }
+.who { display: flex; justify-content: space-between; margin: -10px 0 18px; font-size: 13px; color: #8a90a8; }
+form .link, .link { background: none; border: 0; padding: 0; color: #a99dff; font-size: 13px; }

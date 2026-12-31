@@ -5,8 +5,9 @@ import org.springframework.data.mongodb.repository.MongoRepository;
 
 public interface StudyDocumentRepository extends MongoRepository<StudyDocument, String> {
 
+    List<StudyDocument> findByOwner(String owner);
 
-    List<StudyDocument> findByTags(String tag);
+    List<StudyDocument> findByOwnerAndTags(String owner, String tag);
 
 
 }

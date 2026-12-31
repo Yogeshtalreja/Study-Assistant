@@ -6,7 +6,109 @@ const SUGGESTIONS = [
   'When did the French Revolution begin?',
 ]
 
+function api(url, options = {}) {
+  const token = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1] ?? ''
+  return fetch(url, {
+    ...options,
+    headers: { ...options.headers, 'X-XSRF-TOKEN': decodeURIComponent(token) },
+  })
+}
+
+// Spring ends the session on restart or timeout: go back to the login screen
+function checkSession(res) {
+  if (res.status === 401) window.dispatchEvent(new Event('session-expired'))
+  return res
+}
+
 export default function App() {
+  const [user, setUser] = useState(undefined)          // undefined = still checking
+
+  async function refresh() {
+    try {
+      const res = await fetch('/api/me')               // also sets the CSRF cookie
+      setUser(res.ok ? (await res.json()).username : null)
+    } catch {
+      setUser(null)
+    }
+  }
+
+  useEffect(() => {
+    refresh()
+    window.addEventListener('session-expired', refresh)
+    return () => window.removeEventListener('session-expired', refresh)
+  }, [])
+
+  async function logout() {
+    await api('/api/logout', { method: 'POST' })
+    refresh()
+  }
+
+  if (user === undefined) return null
+  if (user === null) return <Login onDone={refresh} />
+  return <Chat key={user} user={user} onLogout={logout} />
+}
+
+function Login({ onDone }) {
+  const [mode, setMode] = useState('login')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      if (mode === 'register') {
+        const res = await api('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        })
+        if (res.status === 409) throw new Error('That username is already taken')
+        if (!res.ok) throw new Error('Use a username and at least 8 characters')
+      }
+      const res = await api('/api/login', {
+        method: 'POST',
+        body: new URLSearchParams({ username, password }),
+      })
+      if (!res.ok) throw new Error(res.status === 401 ? 'Wrong username or password' : `Error ${res.status}`)
+      await onDone()
+    } catch (e) {
+      setError(e.message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="auth">
+      <form className="card" onSubmit={submit}>
+        <h1><span className="logo">✦</span> Study Assistant</h1>
+        <p>{mode === 'login' ? 'Welcome back' : 'Create your account'}</p>
+        <input placeholder="Username" autoComplete="username" required autoFocus
+               value={username} onChange={e => setUsername(e.target.value)} />
+        <input placeholder="Password" type="password" required minLength={8}
+               autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+               value={password} onChange={e => setPassword(e.target.value)} />
+        {error && <p className="error">{error}</p>}
+        <button className="primary" disabled={busy}>{mode === 'login' ? 'Log in' : 'Sign up'}</button>
+        <button type="button" className="link"
+                onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError('') }}>
+          {mode === 'login' ? 'New here? Create an account' : 'I already have an account'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function Chat({ user, onLogout }) {
+  const [conversationId] = useState(() => {
+    const key = `conversationId:${user}`
+    const id = localStorage.getItem(key) ?? crypto.randomUUID()
+    localStorage.setItem(key, id)
+    return id
+  })
   const [documents, setDocuments] = useState([])
   const [messages, setMessages] = useState([])
   const [question, setQuestion] = useState('')
@@ -14,11 +116,10 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState('')
   const bottom = useRef(null)
-  const [conversationId] = useState(() => crypto.randomUUID())
 
   async function loadDocuments() {
     try {
-      const res = await fetch('/api/documents')
+      const res = checkSession(await fetch('/api/documents'))
       if (res.ok) setDocuments(await res.json())
     } catch {
       setNotice('Backend is not reachable')
@@ -33,12 +134,12 @@ export default function App() {
       if (!/\.(txt|md|pdf|png|jpe?g)$/i.test(file.name)) {
         setNotice(`${file.name}: only text, PDF and image files`)
         continue
-}
+      }
       const form = new FormData()
       form.append('file', file)
       setNotice(`Reading ${file.name}...`)
       try {
-        const res = await fetch('/api/documents/upload', { method: 'POST', body: form })
+        const res = checkSession(await api('/api/documents/upload', { method: 'POST', body: form }))
         setNotice(res.ok ? `Added ${file.name}` : `Upload failed (${res.status})`)
       } catch {
         setNotice('Upload failed: is the backend running?')
@@ -48,49 +149,47 @@ export default function App() {
   }
 
   async function ask(text) {
-  const q = text.trim()
-  if (!q || loading) return
-  setQuestion('')
-  setMessages(m => [...m, { role: 'user', text: q }])
-  setLoading(true)
+    const q = text.trim()
+    if (!q || loading) return
+    setQuestion('')
+    setMessages(m => [...m, { role: 'user', text: q }])
+    setLoading(true)
 
-  const add = message => setMessages(m => [...m, message])
-  const update = change => setMessages(m => [...m.slice(0, -1), change(m[m.length - 1])])
-  let started = false
-  let sources = []
+    const add = message => setMessages(m => [...m, message])
+    const update = change => setMessages(m => [...m.slice(0, -1), change(m[m.length - 1])])
+    let started = false
+    let sources = []
 
-  try {
-    const res = await fetch(`/api/ask/stream?${new URLSearchParams({ q, conversationId })}`)
-    if (!res.ok) throw new Error(`The server returned error ${res.status}`)
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-    let buffer = ''
+    try {
+      const res = checkSession(await fetch(`/api/ask/stream?${new URLSearchParams({ q, conversationId })}`))
+      if (!res.ok) throw new Error(`The server returned error ${res.status}`)
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+      let buffer = ''
 
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += value
-      const lines = buffer.split('\n')
-      buffer = lines.pop()                       // keep the unfinished line
-
-      for (const line of lines) {
-        if (!line.trim()) continue
-        const data = JSON.parse(line)
-        if (data.sources) {
-          sources = data.sources
-        } else if (!started) {
-          started = true
-          add({ role: 'bot', text: data.token, sources })
-        } else {
-          update(last => ({ ...last, text: last.text + data.token }))
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += value
+        const lines = buffer.split('\n')
+        buffer = lines.pop()
+        for (const line of lines) {
+          if (!line.trim()) continue
+          const data = JSON.parse(line)
+          if (data.sources) {
+            sources = data.sources
+          } else if (!started) {
+            started = true
+            add({ role: 'bot', text: data.token, sources })
+          } else {
+            update(last => ({ ...last, text: last.text + data.token }))
+          }
         }
       }
+    } catch (error) {
+      add({ role: 'bot', text: error.message, sources: [], failed: true })
     }
-  } catch (error) {
-    add({ role: 'bot', text: error.message, sources: [], failed: true })
+    setLoading(false)
   }
-  setLoading(false)
-}
-
 
   function drop(event) {
     event.preventDefault()
@@ -102,6 +201,10 @@ export default function App() {
     <div className="app">
       <aside>
         <h1><span className="logo">✦</span> Study Assistant</h1>
+        <div className="who">
+          <span>{user}</span>
+          <button className="link" onClick={onLogout}>Log out</button>
+        </div>
 
         <label
           className={dragging ? 'drop over' : 'drop'}
@@ -110,9 +213,9 @@ export default function App() {
           onDrop={drop}
         >
           <b>Drop notes here</b>
-          <span>or click to choose .txt / .md / .pdf or image</span>
+          <span>or click to choose text, PDF or image</span>
           <input type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg" multiple hidden
-                    onChange={e => { upload([...e.target.files]); e.target.value = '' }} />
+                 onChange={e => { upload([...e.target.files]); e.target.value = '' }} />
         </label>
         {notice && <p className="notice">{notice}</p>}
 

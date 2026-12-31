@@ -10,7 +10,11 @@ public class Chunker {
     private static final int OVERLAP = 100;
 
     public List<String> split(String text) {
-        String clean = text.strip();
+        String clean = text
+                .replaceAll("[ \\t\\r\\f]+", " ")     // many spaces → one
+                .replaceAll(" ?\\n ?", "\n")          // trim around line breaks
+                .replaceAll("\\n{3,}", "\n\n")        // many blank lines → one
+                .strip();
         List<String> chunks = new ArrayList<>();
         for (int start = 0; start < clean.length(); start += SIZE - OVERLAP) {
             int end = Math.min(start + SIZE, clean.length());
