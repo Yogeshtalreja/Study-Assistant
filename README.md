@@ -1,3 +1,7 @@
+
+UI demo with sample data and simulated responses
+https://github.com/user-attachments/assets/dd17096f-c4d4-4afe-a366-8a1e965d41dd
+
 # Study Assistant
 
 Ask questions about your own notes, PDFs and images, and get answers with sources. The AI models run locally.
