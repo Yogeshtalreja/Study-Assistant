@@ -32,7 +32,7 @@ public class SearchController {
 
     @GetMapping("/api/search")
     public List<Document> search(@RequestParam String q, Principal user) {
-        return find(q, user.getName());
+        return find(q, user.getName(), null);
     }
 
     @GetMapping("/api/ask")
@@ -41,7 +41,7 @@ public class SearchController {
                                    Principal user) {
         String owner = user.getName();
         String question = standalone(q, owner, conversationId);
-        List<Document> sources = relevant(question, owner);
+        List<Document> sources = relevant(question, owner, null);
         String answer = sources.isEmpty() ? "I don't know" : chatModel.call(prompt(question, sources));
         turns.save(new ChatTurn(null, owner, conversationId, question, answer, Instant.now()));
         return Map.of("answer", answer, "sources", sources);
@@ -49,11 +49,11 @@ public class SearchController {
 
     @GetMapping(value = "/api/ask/stream", produces = MediaType.APPLICATION_NDJSON_VALUE)
     public Flux<Map<String, Object>> askStream(@RequestParam String q,
-                                               @RequestParam(defaultValue = "default") String conversationId,
+                                               @RequestParam(defaultValue = "default") String conversationId, @RequestParam(required = false) List<String> documentIds,
                                                Principal user) {
         String owner = user.getName();
         String question = standalone(q, owner, conversationId);
-        List<Document> sources = relevant(question, owner);
+        List<Document> sources = relevant(question, owner, documentIds);
         Flux<String> tokens = sources.isEmpty()
                 ? Flux.just("I don't know")
                 : chatModel.stream(prompt(question, sources));
@@ -68,16 +68,20 @@ public class SearchController {
         return Flux.concat(first, rest);
     }
 
-    private List<Document> find(String question, String owner) {
+    private List<Document> find(String question, String owner, List<String> documentIds) {
         List<Double> queryVector = new ArrayList<>();
         for (float value : embeddingModel.embed("search_query: " + question)) {
             queryVector.add((double) value);
+        }
+        Document filter = new Document("owner", owner);
+        if (documentIds != null && !documentIds.isEmpty()) {
+            filter.append("documentId", new Document("$in", documentIds));
         }
         Document vectorSearch = new Document("$vectorSearch", new Document()
                 .append("index", "vector_index")
                 .append("path", "embedding")
                 .append("queryVector", queryVector)
-                .append("filter", new Document("owner", owner))
+                .append("filter", filter)
                 .append("numCandidates", 100)
                 .append("limit", 5));
         Document project = new Document("$project", new Document()
@@ -89,8 +93,8 @@ public class SearchController {
                 .into(new ArrayList<>());
     }
 
-    private List<Document> relevant(String question, String owner) {
-        List<Document> hits = find(question, owner);
+    private List<Document> relevant(String question, String owner, List<String> documentIds) {
+        List<Document> hits = find(question, owner, documentIds);
         double best = hits.isEmpty() ? 0 : hits.get(0).getDouble("score");
         return hits.stream()
                 .filter(h -> h.getDouble("score") >= 0.70 && h.getDouble("score") >= best - 0.05)

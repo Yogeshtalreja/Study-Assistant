@@ -63,3 +63,22 @@ form button { padding: 10px 20px; border: 0; border-radius: 12px; background: #7
 .card .error { color: #ff8b96; font-size: 13px; }
 .who { display: flex; justify-content: space-between; margin: -10px 0 18px; font-size: 13px; color: #8a90a8; }
 form .link, .link { background: none; border: 0; padding: 0; color: #a99dff; font-size: 13px; }
+
+.pick { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.pick input { margin-top: 4px; accent-color: #7c6cff; }
+.primary { padding: 10px 20px; border: 0; border-radius: 12px; background: #7c6cff; }
+.secondary { padding: 10px 20px; border: 1px solid #3a4160; border-radius: 12px; background: none; }
+.wide { width: 100%; margin-top: 8px; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; background: #05060ad9; }
+.quiz { width: min(560px, 100%); max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 26px; background: #161a27; border: 1px solid #2a3047; border-radius: 18px; animation: rise .3s ease; }
+.quiz small { color: #8a90a8; }
+.quiz h3 { font-size: 20px; }
+.answer { padding: 14px; border-radius: 12px; background: #0f121c; white-space: pre-wrap; }
+.close { align-self: flex-end; }
+.row { display: flex; gap: 10px; justify-content: flex-end; }
+
+.all { margin: 0 0 10px; padding: 0 12px; font-size: 13px; color: #8a90a8; }
+.hint { margin-top: 6px; font-size: 12px; color: #8a90a8; }
+.scope { text-align: center; margin-bottom: 8px; font-size: 12px; color: #8a90a8; }
+
+.drop.off { opacity: .4; pointer-events: none; }

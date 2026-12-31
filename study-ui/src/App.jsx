@@ -116,6 +116,51 @@ function Chat({ user, onLogout }) {
   const [dragging, setDragging] = useState(false)
   const [notice, setNotice] = useState('')
   const bottom = useRef(null)
+  const [selected, setSelected] = useState([])
+  const [cards, setCards] = useState(null)
+  const [making, setMaking] = useState(false)
+
+  const toggle = id =>
+    setSelected(ids => ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id])
+
+  const [summarising, setSummarising] = useState(false)
+  const allSelected = documents.length > 0 && selected.length === documents.length
+  const [uploading, setUploading] = useState(false)
+  const busy = loading || summarising || making || uploading   // one task at a time
+
+  async function summarise() {
+    const doc = documents.find(d => d.id === selected[0])
+    setSummarising(true)
+    setNotice(`Summarising ${doc.title}, large files take a while...`)
+    try {
+      const res = checkSession(await api(`/api/documents/${doc.id}/summary`, { method: 'POST' }))
+      if (!res.ok) throw new Error(`Could not summarise (${res.status})`)
+      const { summary } = await res.json()
+      setMessages(m => [...m, { role: 'bot', text: `Summary of ${doc.title}\n\n${summary}`, sources: [] }])
+      setNotice('')
+    } catch (error) {
+      setNotice(error.message)
+    }
+    setSummarising(false)
+  }
+
+  async function createQuiz() {
+    setMaking(true)
+    setNotice('Writing questions, this can take a minute...')
+    try {
+      const res = checkSession(await api('/api/quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ documentIds: selected, count: 5 }),
+      }))
+      if (!res.ok) throw new Error(`Could not create a quiz (${res.status})`)
+      setCards(await res.json())
+      setNotice('')
+    } catch (error) {
+      setNotice(error.message)
+    }
+    setMaking(false)
+  }
 
   async function loadDocuments() {
     try {
@@ -130,6 +175,8 @@ function Chat({ user, onLogout }) {
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, loading])
 
   async function upload(files) {
+    if (busy || !files.length) return
+    setUploading(true)
     for (const file of files) {
       if (!/\.(txt|md|pdf|png|jpe?g)$/i.test(file.name)) {
         setNotice(`${file.name}: only text, PDF and image files`)
@@ -145,12 +192,13 @@ function Chat({ user, onLogout }) {
         setNotice('Upload failed: is the backend running?')
       }
     }
-    loadDocuments()
+    await loadDocuments()
+    setUploading(false)
   }
 
   async function ask(text) {
     const q = text.trim()
-    if (!q || loading) return
+    if (!q || busy) return
     setQuestion('')
     setMessages(m => [...m, { role: 'user', text: q }])
     setLoading(true)
@@ -161,7 +209,9 @@ function Chat({ user, onLogout }) {
     let sources = []
 
     try {
-      const res = checkSession(await fetch(`/api/ask/stream?${new URLSearchParams({ q, conversationId })}`))
+      const params = new URLSearchParams({ q, conversationId })
+      selected.forEach(id => params.append('documentIds', id))   // none selected = all files
+      const res = checkSession(await fetch(`/api/ask/stream?${params}`))
       if (!res.ok) throw new Error(`The server returned error ${res.status}`)
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
       let buffer = ''
@@ -207,27 +257,44 @@ function Chat({ user, onLogout }) {
         </div>
 
         <label
-          className={dragging ? 'drop over' : 'drop'}
+          className={`drop ${dragging ? 'over' : ''} ${busy ? 'off' : ''}`}
           onDragOver={e => { e.preventDefault(); setDragging(true) }}
           onDragLeave={() => setDragging(false)}
           onDrop={drop}
         >
           <b>Drop notes here</b>
           <span>or click to choose text, PDF or image</span>
-          <input type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg" multiple hidden
+          <input type="file" disabled={busy} accept=".txt,.md,.pdf,.png,.jpg,.jpeg" multiple hidden
                  onChange={e => { upload([...e.target.files]); e.target.value = '' }} />
         </label>
         {notice && <p className="notice">{notice}</p>}
 
         <h2>Library · {documents.length}</h2>
+        {documents.length > 0 && (
+          <label className="pick all">
+            <input type="checkbox" disabled={busy} checked={allSelected}
+                   onChange={() => setSelected(allSelected ? [] : documents.map(d => d.id))} />
+            <span>Select all</span>
+          </label>
+        )}
         <ul>
           {[...documents].reverse().map(doc => (
             <li key={doc.id}>
-              <span>{doc.title}</span>
+              <label className="pick">
+                <input type="checkbox" disabled={busy} checked={selected.includes(doc.id)} onChange={() => toggle(doc.id)} />
+                <span>{doc.title}</span>
+              </label>
               {doc.tags?.map(tag => <em key={tag}>{tag}</em>)}
             </li>
           ))}
         </ul>
+        <button className="secondary wide" disabled={selected.length !== 1 || busy} onClick={summarise}>
+          {summarising ? 'Summarising...' : 'Summarise file'}
+        </button>
+        {selected.length > 1 && <p className="hint">Select only one file to summarise.</p>}
+        <button className="primary wide" disabled={!selected.length || busy} onClick={createQuiz}>
+          {making ? 'Creating...' : `Create quiz (${selected.length})`}
+        </button>
       </aside>
 
       <main>
@@ -236,7 +303,7 @@ function Chat({ user, onLogout }) {
             <div className="hero">
               <h2>Ask your notes anything</h2>
               <p>Answers come from your own documents, with sources.</p>
-              {SUGGESTIONS.map(s => <button key={s} onClick={() => ask(s)}>{s}</button>)}
+              {SUGGESTIONS.map(s => <button key={s} disabled={busy} onClick={() => ask(s)}>{s}</button>)}
             </div>
           )}
 
@@ -265,12 +332,60 @@ function Chat({ user, onLogout }) {
           <div ref={bottom} />
         </div>
 
+        <p className="scope">
+          Chatting with {selected.length ? `${selected.length} selected file${selected.length > 1 ? 's' : ''}` : 'all files'}
+        </p>
         <form onSubmit={e => { e.preventDefault(); ask(question) }}>
           <input value={question} onChange={e => setQuestion(e.target.value)}
                  placeholder="Ask a question..." autoFocus />
-          <button disabled={loading || !question.trim()}>Send ↑</button>
+          <button disabled={busy || !question.trim()}>Send ↑</button>
         </form>
       </main>
+      {cards && <Quiz cards={cards} onClose={() => setCards(null)} />}
+    </div>
+  )
+}
+
+function Quiz({ cards, onClose }) {
+  const [index, setIndex] = useState(0)
+  const [show, setShow] = useState(false)
+  const [known, setKnown] = useState(0)
+  const card = cards[index]
+
+  function next(knewIt) {
+    if (knewIt) setKnown(k => k + 1)
+    setShow(false)
+    setIndex(i => i + 1)
+  }
+
+  return (
+    <div className="overlay">
+      <div className="quiz">
+        <button className="link close" onClick={onClose}>Close ✕</button>
+        {card ? (
+          <>
+            <small>Question {index + 1} of {cards.length} · {card.file}</small>
+            <h3>{card.question}</h3>
+            {show ? (
+              <>
+                <p className="answer">{card.answer}</p>
+                <div className="row">
+                  <button className="secondary" onClick={() => next(false)}>Need practice</button>
+                  <button className="primary" onClick={() => next(true)}>I knew it</button>
+                </div>
+              </>
+            ) : (
+              <button className="primary" onClick={() => setShow(true)}>Show answer</button>
+            )}
+          </>
+        ) : (
+          <>
+            <h3>Finished 🎉</h3>
+            <p className="answer">You knew {known} of {cards.length}.</p>
+            <button className="primary" onClick={() => { setIndex(0); setKnown(0) }}>Try again</button>
+          </>
+        )}
+      </div>
     </div>
   )
 }
